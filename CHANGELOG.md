@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.1
+
+**Works with Valheim 1.0.30** (#32, thanks AndrewSav)
+
+* Valheim 1.0.30 no longer ships `System.Memory` and `System.Runtime.CompilerServices.Unsafe`, which the map's image code needs. Without them the server logged "Could not load file or assembly 'System.Memory'" at start, and anything that had to make an image (item and map icons, model textures) would fail once the saved ones were gone. Both are now built into MuninMap.dll, like its other libraries.
+
 ## 3.4.0
 
 **Fly through the world in 3D** (#8)
