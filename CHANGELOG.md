@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.2
+
+**Portal links match the game's** (#33, #34, thanks AndrewSav)
+
+* The map decided which portals were linked by their tags, but the game pairs portals itself, two at a time. Two untagged portals that the game had linked showed as unlinked, and with three or more portals of one tag the map joined them all. The map now shows the pair the game actually made: one dashed line per linked pair, and "Go to the other end" only on the two portals of that pair. It follows when the game re-pairs portals.
+* The Portals list in the sidebar shows those pairs too: one row per linked pair with how far apart they are, and a row of its own for each portal with no other end on the map.
+
 ## 3.4.1
 
 **Works with Valheim 1.0.30** (#32, thanks AndrewSav)

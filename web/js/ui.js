@@ -464,12 +464,18 @@ export class Sidebar {
         return r;
       };
       if (s.id === 'portals') {
-        // one row per tag: its ends, how far apart, and a button for each end
-        const byTag = new Map();
-        for (const m of ms) { const k = m.tag || m.label || ''; if (!byTag.has(k)) byTag.set(k, []); byTag.get(k).push(m); }
-        for (const [tag, ends] of byTag) {
-          const far = ends.length === 2 ? Math.hypot(ends[0].x - ends[1].x, ends[0].z - ends[1].z) : 0;
-          const meta = ends.length === 2 ? `linked · ${far < 1000 ? Math.round(far) + ' m' : (far / 1000).toFixed(1) + ' km'} apart` : ends.length === 1 ? 'no other end yet' : `${ends.length} ends: only two link`;
+        // one row per pair the game linked (lx, lz: the other end, given only when it's on the map),
+        // and one for each portal with no other end on the map; a button for each end
+        const at = new Map((s.markers || []).map((m) => [`${m.x},${m.z}`, m]));
+        const done = new Set();
+        for (const m of ms) {
+          if (done.has(m)) continue;
+          const other = m.lx != null ? at.get(`${m.lx},${m.lz}`) : null;
+          const ends = other ? [m, other] : [m];
+          ends.forEach((e) => done.add(e));
+          const tag = m.tag || '';
+          const far = other ? Math.hypot(m.x - other.x, m.z - other.z) : 0;
+          const meta = other ? `linked · ${far < 1000 ? Math.round(far) + ' m' : (far / 1000).toFixed(1) + ' km'} apart` : 'no other end on the map';
           const btns = `<span class="ends">${ends.map((e, i) => `<button class="end" title="${escape(this.whereText(e.x, e.z))}">${i + 1}</button>`).join('')}</span>`;
           const r = row(ends[0], escape(tag || '(untagged)'), meta, btns);
           r.querySelectorAll('.end').forEach((b, i) => b.addEventListener('click', (ev) => { ev.stopPropagation(); go(ends[i].x, ends[i].z); }));
