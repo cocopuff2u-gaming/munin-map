@@ -16,7 +16,7 @@ namespace MuninMap.World
     // it, and that is a spoiler.
     internal static class Markers
     {
-        private struct Portal { public ZDOID id; public int prefab; public float x, y, z; public string tag; public long creator; }
+        private struct Portal { public ZDOID id; public int prefab; public float x, y, z; public string tag; public long creator; public ZDOID link; }
         private struct Tomb { public float x, y, z; public string owner; public long when; }
 
         private static List<Portal> portals = new List<Portal>();
@@ -258,7 +258,7 @@ namespace MuninMap.World
                 try { tag = zdo.GetString(hashPortalTag, "") ?? ""; } catch { }
                 long creator = 0L;
                 try { creator = zdo.GetLong(ZDOVars.s_creator, 0L); } catch { }
-                buildingPortals.Add(new Portal { id = zdo.m_uid, prefab = zdo.GetPrefab(), x = pos.x, y = pos.y, z = pos.z, tag = tag, creator = creator });
+                buildingPortals.Add(new Portal { id = zdo.m_uid, prefab = zdo.GetPrefab(), x = pos.x, y = pos.y, z = pos.z, tag = tag, creator = creator, link = LinkOf(zdo) });
                 return true;
             }
             if (n.Equals("Player_tombstone", StringComparison.OrdinalIgnoreCase))
@@ -555,7 +555,7 @@ namespace MuninMap.World
                 }
                 live.Remove(p.id);
                 var q = Read(z);
-                if (q.tag != p.tag || Mathf.Abs(q.x - p.x) > 0.5f || Mathf.Abs(q.z - p.z) > 0.5f) changed = true;
+                if (q.tag != p.tag || q.link != p.link || Mathf.Abs(q.x - p.x) > 0.5f || Mathf.Abs(q.z - p.z) > 0.5f) changed = true;
                 next.Add(q);
             }
             foreach (var z in live.Values) { next.Add(Read(z)); changed = true; }   // new since the sweep
@@ -567,8 +567,11 @@ namespace MuninMap.World
             var pos = z.GetPosition();
             string tag = "";
             try { tag = z.GetString(hashPortalTag, "") ?? ""; } catch { }
-            return new Portal { id = z.m_uid, prefab = z.GetPrefab(), x = pos.x, y = pos.y, z = pos.z, tag = tag };
+            return new Portal { id = z.m_uid, prefab = z.GetPrefab(), x = pos.x, y = pos.y, z = pos.z, tag = tag, link = LinkOf(z) };
         }
+        // the portal the game linked this one to (ZDOID.None: none). The game pairs portals itself, two
+        // at a time, so portals sharing a tag aren't necessarily linked, and two untagged ones can be.
+        private static ZDOID LinkOf(ZDO z) => z.GetConnectionZDOID(ZDOExtraData.ConnectionType.Portal);
 
         private static string Build()
         {
@@ -740,13 +743,16 @@ namespace MuninMap.World
                 (w, li) => { string tr = TraderName(li.m_location.m_prefabName, out string icon); Location(w, li, "trader", icon, tr); w.End(); })) yield return y;
             if (slice && WorldSweep.Due) yield return null;
 
-            // --- portals (who built each: a player the map has seen)
+            // --- portals (who built each: a player the map has seen; the other end, when it is on the map)
+            var portalById = new Dictionary<ZDOID, Portal>();
+            foreach (var p in portals) portalById[p.id] = p;
             foreach (var y in Set(j, slice, "portals", "Portals", portals, Mix(7, Live.Stats.Keys().Count),
-                p => Visible(p.x, p.z), (h, p) => Mix(Mix(Mix(h, p.x, p.z), p.tag), p.creator),
+                p => Visible(p.x, p.z), (h, p) => Mix(Mix(Mix(Mix(h, p.x, p.z), p.tag), p.creator), p.link.GetHashCode()),
                 (w, p) =>
                 {
                     w.BeginObject().Prop("x", p.x, 1).Prop("z", p.z, 1).Prop("y", p.y, 1).Prop("cat", "portal").Prop("icon", "portal");
                     w.Prop("label", string.IsNullOrEmpty(p.tag) ? "(untagged)" : p.tag).Prop("tag", p.tag);
+                    if (!p.link.IsNone() && portalById.TryGetValue(p.link, out var to) && Visible(to.x, to.z)) w.Prop("lx", to.x, 1).Prop("lz", to.z, 1);
                     string by = Live.Stats.NameOfPlayerId(p.creator);
                     if (by != null) w.Prop("by", by);
                     w.End();

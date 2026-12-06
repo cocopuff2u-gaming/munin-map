@@ -110,7 +110,7 @@ export class MarkerLayers {
         const icon = PIN_TYPES.includes(p.type) ? p.type : 'pin';
         items.push({ x: p.x, z: p.z, icon, color: colors[icon], img: this.gameIcon(icon), label: p.text, pin: true, open: (ll) => this.openPin(p, ll) });
       }
-    const byTag = new Map();
+    const portalsAt = new Map();
     for (const set of this.sets) {
       if (this.visible.get(set.id) === false || set.mapless) continue;
       for (const m of set.markers || []) {
@@ -125,11 +125,12 @@ export class MarkerLayers {
           area: cat === 'ward' && m.r ? { r: m.r, on: !!m.on } : undefined,   // the ground a ward protects (MarkerGL draws the ring)
           labelColor: gamePin ? '#d6d6d6' : undefined,
           always: cat === 'spawn' || cat === 'boss' || cat === 'trader' || cat === 'miniboss',   // their labels always show (valheim.tools does the same): never in a tug of war
-          open: (ll) => L.popup({ offset: [0, -8] }).setLatLng(ll).setContent(editable ? this.basePopup(m, set) : cat === 'portal' ? this.portalPopup(m, set, byTag) : popupHtml(m, set)).openOn(this.map) });
-        if (cat === 'portal' && m.tag) { if (!byTag.has(m.tag)) byTag.set(m.tag, []); byTag.get(m.tag).push(m); }
+          open: (ll) => L.popup({ offset: [0, -8] }).setLatLng(ll).setContent(editable ? this.basePopup(m, set) : cat === 'portal' ? this.portalPopup(m, set, portalsAt) : popupHtml(m, set)).openOn(this.map) });
+        if (cat === 'portal') portalsAt.set(`${m.x},${m.z}`, m);
       }
     }
-    for (const list of byTag.values()) for (let i = 1; i < list.length; i++) lines.push([list[0].x, list[0].z, list[i].x, list[i].z]);
+    // a line for each pair the game linked (lx, lz: the other end), drawn once
+    for (const m of portalsAt.values()) if (m.lx != null && (m.x < m.lx || (m.x === m.lx && m.z < m.lz))) lines.push([m.x, m.z, m.lx, m.lz]);
     this.list = { items, lines, get labels() { return !document.body.classList.contains('no-labels'); } };
     return this.list;
   }
@@ -194,12 +195,13 @@ export class MarkerLayers {
     L.popup({ offset: [0, -16] }).setLatLng(ll).setContent(el).openOn(this.map);
   }
 
-  // a portal's popup, with a button to each other end of its tag (byTag: tag -> portals, filled
+  // a portal's popup, with a button to the portal the game linked it to (portalsAt: "x,z" -> portal, filled
   // while the list is built, so it is complete by the time anyone clicks)
-  portalPopup(m, set, byTag) {
+  portalPopup(m, set, portalsAt) {
     const el = document.createElement('div');
     el.innerHTML = popupHtml(m, set);
-    const others = (m.tag && byTag.get(m.tag) || []).filter((o) => o !== m);
+    const other = m.lx != null && portalsAt.get(`${m.lx},${m.lz}`);
+    const others = other ? [other] : [];
     if (!others.length) return el;
     const row = document.createElement('div');
     row.className = 'pin-actions';
@@ -211,7 +213,7 @@ export class MarkerLayers {
       b.addEventListener('click', () => {
         // there first, then its popup: opened before a glide, the popup was left off-screen
         window.app?.goTo(o.x, o.z, Math.max(this.map.getZoom(), 6), true);
-        L.popup({ offset: [0, -8], autoPan: false }).setLatLng(toLatLng(o.x, o.z)).setContent(this.portalPopup(o, set, byTag)).openOn(this.map);
+        L.popup({ offset: [0, -8], autoPan: false }).setLatLng(toLatLng(o.x, o.z)).setContent(this.portalPopup(o, set, portalsAt)).openOn(this.map);
       });
       row.append(b);
     }
