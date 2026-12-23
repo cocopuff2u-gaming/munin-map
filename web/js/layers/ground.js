@@ -651,7 +651,7 @@ export class BiomeGL extends L.Layer {
 // exploration grows (a 304 when it hasn't).
 export class AltBiomeGL extends L.Layer {
   constructor() { super(); this.order = 8.7; this.on = false; this.names = []; this.base = 32; }
-  onAdd(map) { this.sc = ShapesCanvas.for(map); this.sc.add(this); }
+  onAdd(map) { this.sc = ShapesCanvas.for(map); this.sc.add(this); if (this.on) this.refresh(); }   // switched on before the map was ready (a reload): refresh() had no canvas then
   onRemove() { this.sc.remove(this); }
   need() {}
   setOn(on) {
