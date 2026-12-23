@@ -1,5 +1,11 @@
 # Changelog
 
+## 3.4.3
+
+**Alt biomes come back after a reload** (#35, #36, thanks AndrewSav)
+
+* With Alt biomes switched on, reloading the page kept the switch on but drew no stripes and left the key empty, until the next refresh two minutes later. The stripes and the key now show as soon as the map is ready.
+
 ## 3.4.2
 
 **Portal links match the game's** (#33, #34, thanks AndrewSav)
