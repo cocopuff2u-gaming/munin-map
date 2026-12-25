@@ -100,11 +100,14 @@ namespace MuninMap.Tiles
             }
             // the zones worked out on a worker thread (the world generator's heights are safe off the game's
             // thread, as the tile renderer samples them): thousands of zones the first time, seconds of work
+            // spread over a few threads (the generator is read by the tile renderers' threads already): one
+            // took 80 s on a big world, the sweep waiting; at most 4, so a shared box keeps its other cores
             var work = System.Threading.Tasks.Task.Run(() =>
             {
-                var d = new Dictionary<long, Patch>();
-                foreach (var kv in zones) { var patch = Shape(kv.Key, kv.Value); if (patch != null) d[kv.Key] = patch; }
-                return d;
+                var d = new ConcurrentDictionary<long, Patch>();
+                var opts = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 4)) };
+                System.Threading.Tasks.Parallel.ForEach(zones, opts, kv => { var patch = Shape(kv.Key, kv.Value); if (patch != null) d[kv.Key] = patch; });
+                return new Dictionary<long, Patch>(d);
             });
             while (!work.IsCompleted) yield return null;
             double shapeS = clock.Elapsed.TotalSeconds;
@@ -123,7 +126,7 @@ namespace MuninMap.Tiles
                 if (!next.ContainsKey(key)) { patches.TryRemove(key, out _); changedZones.Add(key); }
             foreach (var kv in next) patches[kv.Key] = kv.Value;
             if (fresh) try { File.WriteAllText(marker, VERSION.ToString()); } catch { }
-            ZLog.Log($"MuninMap: location ground: {list.Count} locations, {next.Count} zones shaped; kinds {kinds.Count}: loaded {loadStats[0]}, failed {loadStats[1]}, still loading {loadStats[2]}, with ground {loadStats[3]}; {cachedKinds} kinds from the cache; loading {loadS:0.0}s, shaping {shapeS:0.0}s");
+            ZLog.Log($"MuninMap: location ground: {list.Count} locations, {next.Count} zones shaped; kinds {kinds.Count}: loaded {loadStats[0]}, failed {loadStats[1]}, still loading {loadStats[2]}, with ground {loadStats[3]}; {cachedKinds} kinds from the cache; loading {loadS:0.0}s, shaping {shapeS:0.0}s on {Math.Max(1, Math.Min(4, Environment.ProcessorCount / 4))} threads");
         }
 
         private static int[] loadStats = new int[4];
