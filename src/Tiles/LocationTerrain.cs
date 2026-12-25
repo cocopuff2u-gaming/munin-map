@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using UnityEngine;
 
 namespace MuninMap.Tiles
@@ -32,6 +33,8 @@ namespace MuninMap.Tiles
         public sealed class Patch { public float[] delta; public byte[] dirt; public int hash; }
 
         private static readonly Dictionary<int, List<Mod>> mods = new Dictionary<int, List<Mod>>();   // location hash -> its modifiers (main thread)
+        private static readonly HashSet<int> loadedOk = new HashSet<int>();   // the kinds whose prefab was read (what's kept on disk)
+        private static bool modsCacheRead;
         private static List<Placed> building;
         private static int lastHash;
         private static readonly ConcurrentDictionary<long, Patch> patches = new ConcurrentDictionary<long, Patch>();
@@ -70,7 +73,12 @@ namespace MuninMap.Tiles
             var kinds = new HashSet<int>();
             foreach (var p in list) if (!mods.ContainsKey(p.location)) kinds.Add(p.location);
             loadStats = new int[4];
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            int cachedKinds = 0;   // read from location-ground.txt, once per start
+            if (!modsCacheRead) { modsCacheRead = true; cachedKinds = ReadModsCache(worldDir); kinds.RemoveWhere(mods.ContainsKey); }
             foreach (int loc in kinds) { var step = LoadMods(loc); while (step.MoveNext()) yield return step.Current; }   // (the sweep's stepper runs one level only)
+            if (loadStats[0] > 0) SaveModsCache(worldDir);
+            double loadS = clock.Elapsed.TotalSeconds; clock.Restart();
             foreach (var p in list)
             {
                 if (World.WorldSweep.Due) yield return null;
@@ -99,6 +107,7 @@ namespace MuninMap.Tiles
                 return d;
             });
             while (!work.IsCompleted) yield return null;
+            double shapeS = clock.Elapsed.TotalSeconds;
             if (work.IsFaulted) { ZLog.LogWarning("MuninMap: location ground: " + work.Exception?.GetBaseException().Message); yield break; }
             var next = work.Result;
             string marker = Path.Combine(worldDir ?? "", "location_terrain.txt");
@@ -114,7 +123,7 @@ namespace MuninMap.Tiles
                 if (!next.ContainsKey(key)) { patches.TryRemove(key, out _); changedZones.Add(key); }
             foreach (var kv in next) patches[kv.Key] = kv.Value;
             if (fresh) try { File.WriteAllText(marker, VERSION.ToString()); } catch { }
-            ZLog.Log($"MuninMap: location ground: {list.Count} locations, {next.Count} zones shaped; kinds {kinds.Count}: loaded {loadStats[0]}, failed {loadStats[1]}, still loading {loadStats[2]}, with ground {loadStats[3]}");
+            ZLog.Log($"MuninMap: location ground: {list.Count} locations, {next.Count} zones shaped; kinds {kinds.Count}: loaded {loadStats[0]}, failed {loadStats[1]}, still loading {loadStats[2]}, with ground {loadStats[3]}; {cachedKinds} kinds from the cache; loading {loadS:0.0}s, shaping {shapeS:0.0}s");
         }
 
         private static int[] loadStats = new int[4];
@@ -155,6 +164,82 @@ namespace MuninMap.Tiles
             l?.Sort((a, b) => a.sort.CompareTo(b.sort));
             if (l != null) loadStats[3]++;
             mods[location] = l;
+            if (ok) loadedOk.Add(location);
+        }
+
+        // ---- each kind's modifiers on disk (location-ground.txt beside the other caches): reading the
+        // prefabs again took minutes at every start on a big world, and they only change with the game.
+        // Kept only from the same Munin Map, game and VERSION; a kind whose prefab failed isn't kept (tried
+        // again at the next start). Floats as their bits, so the zones come out exactly as from the prefab.
+        private static string ModsStamp => World.ChunkCache.Stamp + " ground " + VERSION;
+
+        private static int ReadModsCache(string worldDir)
+        {
+            int n = 0;
+            try
+            {
+                string path = Path.Combine(worldDir ?? "", "location-ground.txt");
+                if (worldDir == null || !File.Exists(path)) return 0;
+                var all = File.ReadAllLines(path);
+                if (all.Length == 0 || all[0] != ModsStamp) return 0;
+                var read = new Dictionary<int, List<Mod>>();
+                for (int i = 1; i < all.Length; i++)
+                {
+                    var f = all[i].Split(' ');
+                    if (f.Length < 2) continue;
+                    int loc = int.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture), count = int.Parse(f[1], System.Globalization.CultureInfo.InvariantCulture);
+                    if (f.Length != 2 + count * 16) throw new FormatException("line " + (i + 1));
+                    List<Mod> l = count == 0 ? null : new List<Mod>(count);
+                    for (int k = 0, o = 2; k < count; k++, o += 16)
+                    {
+                        float F(int j) => BitConverter.ToSingle(BitConverter.GetBytes(int.Parse(f[o + j], System.Globalization.CultureInfo.InvariantCulture)), 0);
+                        int I(int j) => int.Parse(f[o + j], System.Globalization.CultureInfo.InvariantCulture);
+                        int flags = I(4);
+                        l.Add(new Mod
+                        {
+                            local = new Vector3(F(0), F(1), F(2)), sort = I(3),
+                            level = (flags & 1) != 0, square = (flags & 2) != 0, smooth = (flags & 4) != 0, paint = (flags & 8) != 0,
+                            offset = F(5), levelRadius = F(6), smoothRadius = F(7), power = F(8), paintRadius = F(9), strength = F(10),
+                            paintType = (TerrainModifier.PaintType)I(11),
+                        });
+                    }
+                    read[loc] = l;
+                }
+                foreach (var kv in read) { mods[kv.Key] = kv.Value; loadedOk.Add(kv.Key); if (kv.Value != null) loadStats[3]++; n++; }
+            }
+            catch (Exception e) { ZLog.LogWarning("MuninMap: location ground cache: " + e.Message); return 0; }
+            return n;
+        }
+
+        private static void SaveModsCache(string worldDir)
+        {
+            if (worldDir == null) return;
+            try
+            {
+                var sb = new StringBuilder();
+                sb.Append(ModsStamp).Append('\n');
+                string B(float v) => BitConverter.ToInt32(BitConverter.GetBytes(v), 0).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                foreach (int loc in loadedOk)
+                {
+                    if (!mods.TryGetValue(loc, out var l)) continue;
+                    sb.Append(loc).Append(' ').Append(l?.Count ?? 0);
+                    if (l != null)
+                        foreach (var m in l)
+                        {
+                            int flags = (m.level ? 1 : 0) | (m.square ? 2 : 0) | (m.smooth ? 4 : 0) | (m.paint ? 8 : 0);
+                            sb.Append(' ').Append(B(m.local.x)).Append(' ').Append(B(m.local.y)).Append(' ').Append(B(m.local.z)).Append(' ').Append(m.sort)
+                              .Append(' ').Append(flags).Append(' ').Append(B(m.offset)).Append(' ').Append(B(m.levelRadius)).Append(' ').Append(B(m.smoothRadius))
+                              .Append(' ').Append(B(m.power)).Append(' ').Append(B(m.paintRadius)).Append(' ').Append(B(m.strength)).Append(' ').Append((int)m.paintType)
+                              .Append(" 0 0 0 0");   // (room for more without a new format)
+                        }
+                    sb.Append('\n');
+                }
+                string path = Path.Combine(worldDir, "location-ground.txt");
+                File.WriteAllText(path + ".tmp", sb.ToString());
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(path + ".tmp", path);
+            }
+            catch (Exception e) { ZLog.LogWarning("MuninMap: location ground cache: " + e.Message); }
         }
 
         // One zone's heights as the game shapes them, less the plain ground: the delta, and the dirt painted

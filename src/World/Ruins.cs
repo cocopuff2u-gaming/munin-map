@@ -235,7 +235,7 @@ namespace MuninMap.World
         {
             cachePath = Path.Combine(worldDataPath, "ruins-cache.txt");
             int n = 0;
-            foreach (var l in ChunkCache.Load(cachePath)) { chunks[l.key] = new Chunk { rev = l.rev, count = l.count, json = l.json }; n += l.count; }
+            foreach (var l in ChunkCache.Load(cachePath)) { chunks[l.key] = new Chunk { rev = l.rev, count = l.count, json = l.json }; if (l.hasHash) chunkHash[l.key] = l.hash; n += l.count; }   // with the fingerprint: the first sweep skips what didn't change
             if (chunks.Count == 0) return;
             Total = n; indexRev++; indexExplored = Fog.ExploredCells; indexJson = BuildIndex();
         }
@@ -245,7 +245,7 @@ namespace MuninMap.World
             ChunkCache.Save(cachePath, () =>
             {
                 var lines = new List<ChunkCache.Line>(chunks.Count);
-                foreach (var kv in chunks) lines.Add(new ChunkCache.Line { key = kv.Key, rev = kv.Value.rev, count = kv.Value.count, json = kv.Value.json });
+                foreach (var kv in chunks) lines.Add(new ChunkCache.Line { key = kv.Key, rev = kv.Value.rev, count = kv.Value.count, json = kv.Value.json, hasHash = chunkHash.TryGetValue(kv.Key, out int hh), hash = hh });
                 return lines;
             });
         }

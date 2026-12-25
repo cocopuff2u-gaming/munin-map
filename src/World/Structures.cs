@@ -117,7 +117,7 @@ namespace MuninMap.World
         {
             LastChanged = 0;
             if (building == null) yield break;
-            int changed = 0;
+            int changed = 0, filled = 0;
             var seen = new HashSet<int>();
             foreach (var kv in building)
             {
@@ -129,7 +129,18 @@ namespace MuninMap.World
                     sum += WorldSweep.Mix(unchecked((int)(p.x * 10) * 7 + (int)(p.z * 10) * 13 + (int)(p.y * 10) * 3 + p.yaw * 101 + p.prefab));
                 int h = WorldSweep.Fold(sum, list.Count);
                 seen.Add(kv.Key);
-                if (chunkHash.TryGetValue(kv.Key, out int old) && old == h) continue;
+                if (chunkHash.TryGetValue(kv.Key, out int old) && old == h)
+                {
+                    // unchanged since the cache was written: its JSON stands, only the pieces (not in the
+                    // cache; the bases and lookups need them) are filled in
+                    if (chunks.TryGetValue(kv.Key, out var cached) && cached.pieces == null)
+                    {
+                        list.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : a.x.CompareTo(b.x));
+                        chunks[kv.Key] = new Chunk { rev = cached.rev, count = cached.count, json = cached.json, pieces = list.ToArray() };
+                        filled++;
+                    }
+                    continue;
+                }
                 list.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : a.x.CompareTo(b.x));
                 chunkHash[kv.Key] = h;
                 int cx = kv.Key / 4096, cz = kv.Key % 4096;
@@ -175,6 +186,7 @@ namespace MuninMap.World
                 indexJson = index[0];
             }
             if (changed > 0) { piecesRev++; SaveCache(); }
+            else if (filled > 0) piecesRev++;   // the bases from the pieces filled in
             building = null;
             LastChanged = changed;
         }
@@ -185,7 +197,7 @@ namespace MuninMap.World
         {
             cachePath = Path.Combine(worldDataPath, "structures-cache.txt");
             int n = 0;
-            foreach (var l in ChunkCache.Load(cachePath)) { chunks[l.key] = new Chunk { rev = l.rev, count = l.count, json = l.json }; n += l.count; }
+            foreach (var l in ChunkCache.Load(cachePath)) { chunks[l.key] = new Chunk { rev = l.rev, count = l.count, json = l.json }; if (l.hasHash) chunkHash[l.key] = l.hash; n += l.count; }   // with the fingerprint: the first sweep skips what didn't change
             if (chunks.Count == 0) return;
             Total = n; indexRev++; piecesRev++; indexExplored = Fog.ExploredCells; indexJson = BuildIndex();
         }
@@ -195,7 +207,7 @@ namespace MuninMap.World
             ChunkCache.Save(cachePath, () =>
             {
                 var lines = new List<ChunkCache.Line>(chunks.Count);
-                foreach (var kv in chunks) lines.Add(new ChunkCache.Line { key = kv.Key, rev = kv.Value.rev, count = kv.Value.count, json = kv.Value.json });
+                foreach (var kv in chunks) lines.Add(new ChunkCache.Line { key = kv.Key, rev = kv.Value.rev, count = kv.Value.count, json = kv.Value.json, hasHash = chunkHash.TryGetValue(kv.Key, out int hh), hash = hh });
                 return lines;
             });
         }
