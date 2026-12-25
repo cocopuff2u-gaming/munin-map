@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.4.4
+
+**Restarts are much cheaper on big worlds** (#37, thanks Vaskyy)
+
+* The first sweep after a restart built every building and ruin chunk again, and read every kind of location from the game again to work out the ground it shapes, even when nothing had changed. The chunk cache now keeps each chunk's fingerprint, so only chunks that really changed are built again, and each kind of location's ground is kept on disk (`location-ground.txt`, a few dozen KB). The ground around locations is also worked out on up to 4 threads. On a 2.9-million-object world the first sweep went from 385 s to 137 s; the map shows the same data. The walk over every object still runs, so changes made while the server was down are still found.
+* The cache is stamped with the Munin Map and game versions: after an update everything is built again once.
+
 ## 3.4.3
 
 **Alt biomes come back after a reload** (#35, #36, thanks AndrewSav)
